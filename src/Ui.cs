@@ -638,12 +638,13 @@ namespace BiliLiveWatch
             Caption("间隔", 16, 18, c2);
             _txtInterval = new Field("");
             _txtInterval.Location = new Point(86, 14);
-            _txtInterval.Size = new Size(52, 32);
+            _txtInterval.Size = new Size(72, 32);
+            _txtInterval.Box.TextChanged += delegate { if (_loadingUi) return; ApplyIntervalFromUi(); };
             c2.Controls.Add(_txtInterval);
-            Caption("秒", 144, 18, c2);
+            Caption("秒", 164, 18, c2);
 
-            Caption("重启策略", 168, 18, c2);
-            _btnRestart = Button("询问", 238, 14, 96, 32, false, c2);
+            Caption("重启策略", 192, 18, c2);
+            _btnRestart = Button("询问", 264, 14, 96, 32, false, c2);
             _btnRestart.Font = Ui.Small;
             _btnRestart.Click += delegate { CycleRestartPolicy(); };
             c2.Controls.Add(_btnRestart);
@@ -1532,9 +1533,33 @@ namespace BiliLiveWatch
             PollCycle(false);
         }
 
+        /// <summary>输入框里的间隔是权威值：改了就立刻生效，不用点保存。</summary>
+        private int CurrentInterval()
+        {
+            int v;
+            if (int.TryParse(_txtInterval.Text.Trim(), out v) && v >= 5 && v <= 3600) return v;
+            return Math.Max(5, _cfg.IntervalSeconds);
+        }
+
+        private void ApplyIntervalFromUi()
+        {
+            int v;
+            if (!int.TryParse(_txtInterval.Text.Trim(), out v) || v < 5 || v > 3600) return;
+            if (v == _cfg.IntervalSeconds) return;
+
+            _cfg.IntervalSeconds = v;
+            _cfg.Save();
+            if (_timer.Enabled)
+            {
+                _failStreak = 0;
+                _nextPollAt = DateTime.Now;      // 立刻按新间隔重排
+                Log("查询间隔已改为 " + v + " 秒", "OK");
+            }
+        }
+
         private void ScheduleNext()
         {
-            int baseSec = Math.Max(5, _cfg.IntervalSeconds);
+            int baseSec = CurrentInterval();
             double factor = Math.Pow(2, Math.Min(_failStreak, 4));
             int delay = (int)Math.Min(baseSec * factor, 300);
             Random r = new Random(Environment.TickCount);
