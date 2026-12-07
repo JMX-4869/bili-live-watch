@@ -373,20 +373,39 @@ namespace BiliLiveWatch
             return Query(_cfg.Uids.Count > 0 ? _cfg.Uids[0] : 0);
         }
 
+        /// <summary>把网络异常翻译成用户能看懂的话。</summary>
+        private static string DescribeNetError(Exception ex)
+        {
+            WebException we = ex as WebException;
+            if (we != null && we.Response != null)
+            {
+                HttpWebResponse r = we.Response as HttpWebResponse;
+                if (r != null)
+                {
+                    int code = (int)r.StatusCode;
+                    if (code == 412) return "被 B 站风控（412），等几分钟再试";
+                    if (code == 429) return "请求太频繁（429），把间隔调大一点";
+                    if (code == 403) return "被拒绝（403），可能触发了风控";
+                    return "HTTP " + code;
+                }
+            }
+            if (we != null && we.Status == WebExceptionStatus.Timeout) return "请求超时，检查网络";
+            return ex.Message;
+        }
+
         public LiveInfo Query(long mid)
         {
             LiveInfo info = new LiveInfo();
             string url = "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld?mid=" + mid.ToString(CultureInfo.InvariantCulture);
             string body = null;
             try { body = Util.HttpGet(url, 12000); }
-            catch (Exception ex) { info.Error = ex.Message; }
+            catch (Exception ex) { info.Error = DescribeNetError(ex); }
 
             if (body != null)
             {
-                if (Util.JsonLong(body, "code", -1) != 0)
-                {
-                    info.Error = "接口返回异常 code=" + Util.JsonRaw(body, "code");
-                }
+                long code0 = Util.JsonLong(body, "code", -1);
+                if (code0 == -412) info.Error = "被 B 站风控（412），等几分钟再试";
+                else if (code0 != 0) info.Error = "接口返回异常 code=" + Util.JsonRaw(body, "code");
                 else
                 {
                     info.Ok = true;
@@ -420,7 +439,7 @@ namespace BiliLiveWatch
             }
             catch (Exception ex2)
             {
-                if (!info.Ok) info.Error = ex2.Message;
+                if (!info.Ok) info.Error = DescribeNetError(ex2);
             }
             return info;
         }

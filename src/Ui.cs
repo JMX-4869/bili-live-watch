@@ -1,4 +1,4 @@
-﻿// BiliLiveWatch - 界面程序（WinForms，自绘控件 / 无边框圆角窗口 / 多 UID）
+// BiliLiveWatch - 界面程序（WinForms，自绘控件 / 无边框圆角窗口 / 多 UID）
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -436,11 +436,17 @@ namespace BiliLiveWatch
 
         private Field _txtUid, _txtNote, _txtClient, _txtInterval;
         private CheckPill _chkToast, _chkNotifyOnly, _chkAutoStart, _chkAutoMonitor;
-        private RoundedButton _btnToggle, _btnTest, _btnCheck, _btnSave, _btnExport, _btnLog, _btnRestart, _btnCopy, _btnClear, _btnDiag, _btnAdd, _btnRemove;
+        private RoundedButton _btnToggle, _btnTest, _btnCheck, _btnSave, _btnExport, _btnLog, _btnRestart, _btnCopy, _btnClear, _btnDiag, _btnAdd, _btnRemove, _btnImport, _btnShortcut;
         private Label _lblLast, _lblWho;
         private StatusPill _pill;
         private ListBox _lstTargets, _lstLog;
         private NotifyIcon _tray;
+        private Card _cardLog;
+        private bool _logExpanded;
+        private long _undoUid = -1;
+        private int _undoIndex = -1;
+        private string _undoNote = "";
+        private Icon _iconNormal, _iconLive;
         private string _lastRoomText = "";
         private string _lastFileMessage = "";
 
@@ -581,6 +587,13 @@ namespace BiliLiveWatch
             _lstTargets.DrawItem += DrawTargetItem;
             _lstTargets.SelectedIndexChanged += delegate { _btnRemove.Enabled = _lstTargets.SelectedIndex >= 0; };
             _lstTargets.DoubleClick += delegate { EditNote(); };
+
+            ContextMenuStrip listMenu = new ContextMenuStrip();
+            listMenu.Items.Add("改备注", null, delegate { EditNote(); });
+            listMenu.Items.Add("删除", null, delegate { RemoveTarget(); });
+            listMenu.Items.Add(new ToolStripSeparator());
+            listMenu.Items.Add("撤销删除", null, delegate { UndoRemove(); });
+            _lstTargets.ContextMenuStrip = listMenu;
             c1.Controls.Add(_lstTargets);
 
             _txtUid = new Field("UID 或空间链接");
@@ -634,6 +647,11 @@ namespace BiliLiveWatch
             _btnRestart.Font = Ui.Small;
             _btnRestart.Click += delegate { CycleRestartPolicy(); };
             c2.Controls.Add(_btnRestart);
+
+            _btnShortcut = Button("快捷方式", 340, 14, 92, 32, false, c2);
+            _btnShortcut.Font = Ui.Small;
+            _btnShortcut.Click += delegate { CreateClientShortcut(); };
+            c2.Controls.Add(_btnShortcut);
 
             _chkToast = new CheckPill("开播弹提示");
             _chkToast.Location = new Point(16, 58);
@@ -709,8 +727,17 @@ namespace BiliLiveWatch
             c4.Location = new Point(16, 548);
             c4.Size = new Size(448, 126);
             Controls.Add(c4);
+            _cardLog = c4;
 
             SectionTitle("运行日志", 16, 12, c4);
+            Label logHint = new Label();
+            logHint.Text = "双击展开";
+            logHint.AutoSize = true;
+            logHint.Font = Ui.Small;
+            logHint.ForeColor = Ui.Hint;
+            logHint.BackColor = Ui.Card;
+            logHint.Location = new Point(80, 15);
+            c4.Controls.Add(logHint);
 
             _btnDiag = Button("诊断", 330, 9, 48, 24, false, c4);
             _btnDiag.Font = Ui.Small;
@@ -732,20 +759,24 @@ namespace BiliLiveWatch
             _lstLog.Font = new Font("Consolas", 8.5F);
             _lstLog.SelectionMode = SelectionMode.None;
             _lstLog.DrawItem += DrawLogItem;
+            _lstLog.DoubleClick += delegate { ToggleLogHeight(); };
             c4.Controls.Add(_lstLog);
 
             // ---------- 底部
-            _btnSave = Button("保存", 16, 684, 108, 32, false, this);
+            _btnSave = Button("保存", 16, 684, 84, 32, false, this);
             _btnSave.Click += delegate
             {
                 SaveFromUi();
                 Log("配置已保存到注册表 HKCU\\" + Config.RegPath, "OK");
             };
 
-            _btnExport = Button("导出配置", 130, 684, 108, 32, false, this);
+            _btnImport = Button("导入", 106, 684, 84, 32, false, this);
+            _btnImport.Click += delegate { ImportConfig(); };
+
+            _btnExport = Button("导出", 196, 684, 84, 32, false, this);
             _btnExport.Click += delegate { ExportConfig(); };
 
-            _btnLog = Button(LogButtonText(), 244, 684, 108, 32, false, this);
+            _btnLog = Button(LogButtonText(), 286, 684, 88, 32, false, this);
             _btnLog.Click += delegate
             {
                 _cfg.LogToFile = !_cfg.LogToFile;
@@ -754,7 +785,7 @@ namespace BiliLiveWatch
                 Log(_cfg.LogToFile ? "已开启运行日志：" + Config.LogPath : "已关闭运行日志（界面里仍能看到）", "INFO");
             };
 
-            RoundedButton quit = Button("退出", 358, 684, 106, 32, false, this);
+            RoundedButton quit = Button("退出", 380, 684, 84, 32, false, this);
             quit.HoverColor = Color.FromArgb(255, 237, 236);
             quit.TextColor = Ui.Err;
             quit.BorderColor = Color.FromArgb(255, 224, 221);
@@ -812,7 +843,11 @@ namespace BiliLiveWatch
         private void BuildTray()
         {
             _tray = new NotifyIcon();
-            try { _tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            try
+            {
+                _iconNormal = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                _tray.Icon = _iconNormal;
+            }
             catch { try { _tray.Icon = SystemIcons.Information; } catch { } }
 
             _tray.Text = "B站开播监视器";
@@ -825,6 +860,38 @@ namespace BiliLiveWatch
             menu.Items.Add("退出", null, delegate { ReallyExit(); });
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += delegate { ShowFromTray(); };
+        }
+
+        /// <summary>托盘图标随状态变：有直播时加一个红点。</summary>
+        private void UpdateTrayIcon(bool live)
+        {
+            try
+            {
+                if (_tray == null) return;
+                if (!live)
+                {
+                    if (_iconNormal != null) _tray.Icon = _iconNormal;
+                    _tray.Text = "B站开播监视器";
+                    return;
+                }
+                if (_iconLive == null && _iconNormal != null)
+                {
+                    using (Bitmap bmp = new Bitmap(32, 32))
+                    {
+                        using (Graphics g = Graphics.FromImage(bmp))
+                        {
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.DrawIcon(_iconNormal, new Rectangle(0, 0, 32, 32));
+                            using (Pen ring = new Pen(Color.White, 2f)) g.DrawEllipse(ring, 19, 19, 12, 12);
+                            using (SolidBrush dot = new SolidBrush(Color.FromArgb(245, 63, 63))) g.FillEllipse(dot, 20, 20, 10, 10);
+                        }
+                        _iconLive = Icon.FromHandle(bmp.GetHicon());
+                    }
+                }
+                if (_iconLive != null) _tray.Icon = _iconLive;
+                _tray.Text = "B站开播监视器 · 有直播";
+            }
+            catch { }
         }
 
         private void ShowFromTray()
@@ -932,12 +999,37 @@ namespace BiliLiveWatch
             if (_lstTargets.SelectedIndex < 0) return;
             TargetState st = _lstTargets.Items[_lstTargets.SelectedIndex] as TargetState;
             if (st == null) return;
+
+            string label = st.Note.Length > 0 ? st.Note + "（" + st.Uid + "）" : st.Uid.ToString();
+            if (MessageBox.Show(this, "从监视列表移除 " + label + " ？\n（移除后可以用右键菜单“撤销删除”找回）",
+                    "确认删除", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                return;
+
+            _undoUid = st.Uid;
+            _undoIndex = _lstTargets.SelectedIndex;
+            _undoNote = _cfg.GetNote(st.Uid);
+
             _cfg.Uids.Remove(st.Uid);
             _cfg.SetNote(st.Uid, "");
             _cfg.Save();
             _states.Remove(st.Uid);
             RefreshTargets();
-            Log("已移除 UID " + st.Uid, "INFO");
+            Log("已移除 UID " + st.Uid + "（可右键“撤销删除”）", "INFO");
+        }
+
+        private void UndoRemove()
+        {
+            if (_undoUid <= 0) { Log("没有可撤销的删除", "WARN"); return; }
+            if (_cfg.Uids.Contains(_undoUid)) { Log("这个 UID 已经在列表里了", "WARN"); _undoUid = -1; return; }
+
+            int at = Math.Max(0, Math.Min(_undoIndex, _cfg.Uids.Count));
+            _cfg.Uids.Insert(at, _undoUid);
+            if (_undoNote.Length > 0) _cfg.SetNote(_undoUid, _undoNote);
+            _cfg.Save();
+            Log("已撤销删除：UID " + _undoUid, "OK");
+            _undoUid = -1;
+            _undoNote = "";
+            RefreshTargets();
         }
 
         private void EditNote()
@@ -1161,6 +1253,135 @@ namespace BiliLiveWatch
             catch (Exception ex) { Log("导出失败：" + ex.Message, "ERR"); }
         }
 
+        private void ImportConfig()
+        {
+            OpenFileDialog d = new OpenFileDialog();
+            d.Filter = "配置备份|*.ini|所有文件|*.*";
+            d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+
+            if (MessageBox.Show(this, "导入会覆盖当前的 UID 列表、备注和设置，继续？", "确认导入",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+
+            try
+            {
+                string[] lines = File.ReadAllLines(d.FileName, Encoding.UTF8);
+                List<long> uids = new List<long>();
+                Dictionary<long, string> notes = new Dictionary<long, string>();
+                int interval = _cfg.IntervalSeconds;
+                string clientExe = _cfg.ClientExe;
+                string restart = _cfg.ClientRestart;
+
+                foreach (string raw in lines)
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    switch (k)
+                    {
+                        case "uids":
+                        case "uid":
+                            foreach (string part in v.Split(new char[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                long u;
+                                if (long.TryParse(part.Trim(), out u) && u > 0 && !uids.Contains(u)) uids.Add(u);
+                            }
+                            break;
+                        case "notes":
+                            foreach (string item in v.Split(new char[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                int e2 = item.IndexOf('=');
+                                long u2;
+                                if (e2 > 0 && long.TryParse(item.Substring(0, e2).Trim(), out u2) && item.Substring(e2 + 1).Trim().Length > 0)
+                                    notes[u2] = item.Substring(e2 + 1).Trim();
+                            }
+                            break;
+                        case "interval": { int t; if (int.TryParse(v, out t) && t >= 5) interval = t; break; }
+                        case "clientexe": if (v.Length > 0) clientExe = v; break;
+                        case "clientrestart": if (v.Length > 0) restart = v; break;
+                    }
+                }
+
+                if (uids.Count == 0)
+                {
+                    Log("导入失败：文件里没有 uids", "ERR");
+                    return;
+                }
+
+                _cfg.Uids = uids;
+                _cfg.Notes = notes;
+                _cfg.IntervalSeconds = interval;
+                _cfg.ClientExe = clientExe;
+                _cfg.ClientRestart = restart;
+                _cfg.Save();
+
+                _states.Clear();
+                foreach (long u in _cfg.Uids) _states[u] = new TargetState { Uid = u };
+                LoadToUi();
+                Log("已导入 " + uids.Count + " 个 UID：" + d.FileName, "OK");
+            }
+            catch (Exception ex)
+            {
+                Log("导入失败：" + ex.Message, "ERR");
+            }
+        }
+
+        /// <summary>
+        /// 在桌面生成一个带调试端口的客户端快捷方式。
+        /// 用它启动客户端就不会再出现“需要重启客户端”的情况。
+        /// </summary>
+        private void CreateClientShortcut()
+        {
+            SaveFromUi();
+            if (!File.Exists(_cfg.ClientExe))
+            {
+                MessageBox.Show(this, "客户端路径不存在：" + _cfg.ClientExe, "找不到客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            try
+            {
+                string link = Shortcut.Create(_cfg.ClientExe, _cfg.DebugPort);
+                Log("已生成快捷方式：" + link, "OK");
+                MessageBox.Show(this,
+                    "已生成：\n" + link + "\n\n以后用这个图标启动客户端，" +
+                    "它就会带上调试端口，本工具开直播间时不会再要求重启客户端。\n\n" +
+                    "注意：要在客户端没运行时用它启动才生效。",
+                    "快捷方式已生成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                Log("生成快捷方式失败：" + ex.Message, "ERR");
+                MessageBox.Show(this, "生成失败：" + ex.Message, "失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>日志区双击展开 / 收起。</summary>
+        private void ToggleLogHeight()
+        {
+            _logExpanded = !_logExpanded;
+            int listH = _logExpanded ? 208 : 74;
+            int cardH = listH + 52;
+            _lstLog.Height = listH;
+            _cardLog.Height = cardH;
+
+            int bottomTop = _cardLog.Top + cardH + 10;
+            _btnSave.Top = bottomTop;
+            _btnImport.Top = bottomTop;
+            _btnExport.Top = bottomTop;
+            _btnLog.Top = bottomTop;
+            foreach (Control c in Controls)
+            {
+                RoundedButton b = c as RoundedButton;
+                if (b != null && b.Text == "退出") b.Top = bottomTop;
+            }
+            ClientSize = new Size(480, bottomTop + 32 + 16);
+            Native.RoundWindow(this);
+        }
+
         // ---------------------------------------------------- 日志 / 提示
 
         private void Log(string message, string level)
@@ -1224,6 +1445,7 @@ namespace BiliLiveWatch
                 _lblWho.Text = "";
                 _lblLast.Text = "";
                 LayoutStatus();
+                UpdateTrayIcon(false);
                 Log("已停止监视", "INFO");
                 return;
             }
@@ -1293,18 +1515,33 @@ namespace BiliLiveWatch
             long[] uids = _cfg.Uids.ToArray();
             ThreadPool.QueueUserWorkItem(delegate
             {
-                List<KeyValuePair<long, LiveInfo>> results = new List<KeyValuePair<long, LiveInfo>>();
-                try
+                LiveInfo[] infos = new LiveInfo[uids.Length];
+                int next = -1;
+                int left = Math.Min(3, Math.Max(1, uids.Length));
+                ManualResetEvent done = new ManualResetEvent(false);
+                for (int w = 0; w < left; w++)
                 {
-                    foreach (long u in uids)
+                    ThreadPool.QueueUserWorkItem(delegate
                     {
-                        results.Add(new KeyValuePair<long, LiveInfo>(u, _mon.Query(u)));
-                        Thread.Sleep(350);
-                    }
+                        while (true)
+                        {
+                            int i = Interlocked.Increment(ref next);
+                            if (i >= uids.Length) break;
+                            try { infos[i] = _mon.Query(uids[i]); }
+                            catch (Exception ex) { infos[i] = new LiveInfo { Error = ex.Message }; }
+                            Thread.Sleep(150);
+                        }
+                        if (Interlocked.Decrement(ref left) == 0) done.Set();
+                    });
                 }
-                catch (Exception ex)
+                done.WaitOne(60000);
+
+                List<KeyValuePair<long, LiveInfo>> results = new List<KeyValuePair<long, LiveInfo>>();
+                for (int i = 0; i < uids.Length; i++)
                 {
-                    Log("查询线程异常：" + ex.Message, "ERR");
+                    LiveInfo one = infos[i];
+                    if (one == null) one = new LiveInfo { Error = "查询超时" };
+                    results.Add(new KeyValuePair<long, LiveInfo>(uids[i], one));
                 }
                 try { BeginInvoke(new Action(delegate { ApplyResults(results, manual); })); }
                 catch { _busy = false; }
@@ -1390,6 +1627,7 @@ namespace BiliLiveWatch
                 }
                 _lblLast.Text = "最近查询 " + DateTime.Now.ToString("HH:mm:ss");
                 LayoutStatus();
+                UpdateTrayIcon(liveCount > 0);
 
                 RefreshTargets();
                 _failStreak = okCount > 0 ? 0 : Math.Min(_failStreak + 1, 5);
@@ -1640,6 +1878,29 @@ namespace BiliLiveWatch
         }
     }
 
+    // ------------------------------------------------------------ 快捷方式
+
+    internal static class Shortcut
+    {
+        /// <summary>在桌面生成“带调试端口启动客户端”的快捷方式，返回路径。</summary>
+        public static string Create(string clientExe, int port)
+        {
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string link = System.IO.Path.Combine(desktop, "哔哩哔哩（开播监视）.lnk");
+            Type t = Type.GetTypeFromProgID("WScript.Shell");
+            if (t == null) throw new Exception("系统不支持创建快捷方式");
+            dynamic sh = Activator.CreateInstance(t);
+            dynamic lnk = sh.CreateShortcut(link);
+            lnk.TargetPath = clientExe;
+            lnk.Arguments = "--remote-debugging-port=" + port;
+            lnk.WorkingDirectory = System.IO.Path.GetDirectoryName(clientExe);
+            lnk.IconLocation = clientExe + ",0";
+            lnk.Description = "启动哔哩哔哩，并开启开播监视用的本地端口";
+            lnk.Save();
+            return link;
+        }
+    }
+
     // ------------------------------------------------------------ 入口
 
     internal static class Program
@@ -1657,6 +1918,15 @@ namespace BiliLiveWatch
             if (args.Length > 0 && args[0].Equals("--open-test", StringComparison.OrdinalIgnoreCase))
             {
                 SelfTest(true);
+                return;
+            }
+            if (args.Length > 0 && args[0].Equals("--make-shortcut", StringComparison.OrdinalIgnoreCase))
+            {
+                try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+                Config c = Config.Load();
+                c.EnsurePort();
+                try { Console.WriteLine("shortcut: " + Shortcut.Create(c.ClientExe, c.DebugPort)); }
+                catch (Exception ex) { Console.WriteLine("failed: " + ex.Message); }
                 return;
             }
 
