@@ -18,15 +18,18 @@ namespace BiliLiveWatch
 
     internal class Config
     {
-        public long Uid = 0;
+        public List<long> Uids = new List<long>();
         public int IntervalSeconds = 20;
         public string ClientExe = @"D:\bilibili\哔哩哔哩.exe";
-        public int DebugPort = 9333;
+        /// <summary>0 = 还没定，首次运行随机生成（不占用固定端口）。</summary>
+        public int DebugPort = 0;
         public bool Toast = true;
         public bool NotifyOnly = false;
         public bool AutoStart = false;
         public bool AutoMonitor = true;   // 启动后自动开始监视（开机自启进托盘时必需）
         public bool LogToFile = false;    // 默认不落盘，保持"只有一个 exe"
+        /// <summary>客户端已在运行但没开调试端口时：ask / auto / never</summary>
+        public string ClientRestart = "ask";
 
         public const string RegPath = @"Software\BiliLiveWatch";
 
@@ -63,8 +66,25 @@ namespace BiliLiveWatch
                     if (k != null)
                     {
                         fromRegistry = true;
-                        object v = k.GetValue("uid");
-                        if (v != null) c.Uid = Convert.ToInt64(v, CultureInfo.InvariantCulture);
+                        object v = k.GetValue("uids");
+                        if (v != null)
+                        {
+                            foreach (string part in v.ToString().Split(new char[] { ',', ' ', ';' },
+                                         StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                long t;
+                                if (long.TryParse(part, out t) && t > 0 && !c.Uids.Contains(t)) c.Uids.Add(t);
+                            }
+                        }
+                        else
+                        {
+                            v = k.GetValue("uid");
+                            if (v != null)
+                            {
+                                long t = Convert.ToInt64(v, CultureInfo.InvariantCulture);
+                                if (t > 0) c.Uids.Add(t);
+                            }
+                        }
                         v = k.GetValue("interval");
                         if (v != null) { int t = Convert.ToInt32(v, CultureInfo.InvariantCulture); if (t >= 5) c.IntervalSeconds = t; }
                         v = k.GetValue("clientExe");
@@ -76,6 +96,8 @@ namespace BiliLiveWatch
                         c.AutoStart = Flag(k, "autoStart", c.AutoStart);
                         c.AutoMonitor = Flag(k, "autoMonitor", c.AutoMonitor);
                         c.LogToFile = Flag(k, "logFile", c.LogToFile);
+                        v = k.GetValue("clientRestart");
+                        if (v != null && v.ToString().Length > 0) c.ClientRestart = v.ToString();
                     }
                 }
             }
@@ -114,7 +136,14 @@ namespace BiliLiveWatch
                     bool bit = (v == "1" || v.ToLowerInvariant() == "true");
                     switch (k)
                     {
-                        case "uid": { long t; if (long.TryParse(v, out t)) Uid = t; break; }
+                        case "uid": { long t; if (long.TryParse(v, out t) && t > 0 && !Uids.Contains(t)) Uids.Add(t); break; }
+                        case "uids":
+                            foreach (string part in v.Split(new char[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                long t2;
+                                if (long.TryParse(part, out t2) && t2 > 0 && !Uids.Contains(t2)) Uids.Add(t2);
+                            }
+                            break;
                         case "interval": { int t; if (int.TryParse(v, out t) && t >= 5) IntervalSeconds = t; break; }
                         case "clientexe": if (v.Length > 0) ClientExe = v; break;
                         case "debugport": { int t; if (int.TryParse(v, out t) && t > 0 && t < 65536) DebugPort = t; break; }
@@ -137,7 +166,9 @@ namespace BiliLiveWatch
                        Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RegPath))
                 {
                     if (k == null) return;
-                    k.SetValue("uid", Uid, Microsoft.Win32.RegistryValueKind.QWord);
+                    k.SetValue("uids", string.Join(",", Uids.ConvertAll(delegate(long u) { return u.ToString(CultureInfo.InvariantCulture); }).ToArray()),
+                        Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("uid", Uids.Count > 0 ? Uids[0] : 0L, Microsoft.Win32.RegistryValueKind.QWord);
                     k.SetValue("interval", IntervalSeconds, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("clientExe", ClientExe ?? "", Microsoft.Win32.RegistryValueKind.String);
                     k.SetValue("debugPort", DebugPort, Microsoft.Win32.RegistryValueKind.DWord);
@@ -146,6 +177,7 @@ namespace BiliLiveWatch
                     k.SetValue("autoStart", AutoStart ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("autoMonitor", AutoMonitor ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("logFile", LogToFile ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("clientRestart", ClientRestart ?? "ask", Microsoft.Win32.RegistryValueKind.String);
                 }
             }
             catch { }
@@ -156,7 +188,7 @@ namespace BiliLiveWatch
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("# BiliLiveWatch 配置备份");
-            sb.AppendLine("uid=" + Uid.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("uids=" + string.Join(",", Uids.ConvertAll(delegate(long u) { return u.ToString(CultureInfo.InvariantCulture); }).ToArray()));
             sb.AppendLine("interval=" + IntervalSeconds.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("clientExe=" + ClientExe);
             sb.AppendLine("debugPort=" + DebugPort.ToString(CultureInfo.InvariantCulture));
@@ -165,7 +197,17 @@ namespace BiliLiveWatch
             sb.AppendLine("autoStart=" + (AutoStart ? "1" : "0"));
             sb.AppendLine("autoMonitor=" + (AutoMonitor ? "1" : "0"));
             sb.AppendLine("logFile=" + (LogToFile ? "1" : "0"));
+            sb.AppendLine("clientRestart=" + ClientRestart);
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>首次运行给一个随机端口，避免所有人共用一个固定端口。</summary>
+        public void EnsurePort()
+        {
+            if (DebugPort >= 1024) return;
+            Random r = new Random(Environment.TickCount);
+            DebugPort = r.Next(20000, 60001);
+            Save();
         }
     }
 
@@ -281,8 +323,13 @@ namespace BiliLiveWatch
 
         public LiveInfo Query()
         {
+            return Query(_cfg.Uids.Count > 0 ? _cfg.Uids[0] : 0);
+        }
+
+        public LiveInfo Query(long mid)
+        {
             LiveInfo info = new LiveInfo();
-            string url = "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld?mid=" + _cfg.Uid.ToString(CultureInfo.InvariantCulture);
+            string url = "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld?mid=" + mid.ToString(CultureInfo.InvariantCulture);
             string body = null;
             try { body = Util.HttpGet(url, 12000); }
             catch (Exception ex) { info.Error = ex.Message; }
@@ -304,7 +351,7 @@ namespace BiliLiveWatch
             }
 
             // 备用接口：批量状态（带主播昵称）
-            string url2 = "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?uids[]=" + _cfg.Uid.ToString(CultureInfo.InvariantCulture);
+            string url2 = "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids?uids[]=" + mid.ToString(CultureInfo.InvariantCulture);
             try
             {
                 string body2 = Util.HttpGet(url2, 12000);
@@ -603,17 +650,46 @@ namespace BiliLiveWatch
             return null;
         }
 
+        /// <summary>用户对"要不要重启客户端"的回答：0=重启 1=改用浏览器 2=跳过本次。</summary>
+        public Func<int> AskRestart;
+        public bool WantsBrowser;
+
         /// <summary>确保客户端在运行、开着调试端口，并且主窗口已经能接收指令。</summary>
         public bool EnsureClientReady()
         {
+            WantsBrowser = false;
             if (!DebugPortAlive())
             {
                 Process[] running = ClientProcesses(_cfg.ClientExe);
                 if (running.Length > 0)
                 {
-                    _log("客户端在运行但没开调试端口，重启一次客户端", "WARN");
-                    foreach (Process p in running) { try { p.Kill(); } catch { } }
-                    Thread.Sleep(5000);
+                    string mode = (_cfg.ClientRestart ?? "ask").ToLowerInvariant();
+                    bool restart = false;
+
+                    if (mode == "auto")
+                    {
+                        restart = true;
+                        _log("客户端在运行但没开调试端口，按设置自动重启客户端", "WARN");
+                    }
+                    else if (mode == "never")
+                    {
+                        _log("客户端在运行但没开调试端口；设置是不重启，改用浏览器打开", "WARN");
+                        WantsBrowser = true;
+                        return false;
+                    }
+                    else
+                    {
+                        int answer = AskRestart != null ? AskRestart() : 2;
+                        if (answer == 0) { restart = true; _log("用户选择重启客户端", "INFO"); }
+                        else if (answer == 1) { _log("用户选择改用浏览器", "INFO"); WantsBrowser = true; return false; }
+                        else { _log("用户跳过本次打开", "WARN"); return false; }
+                    }
+
+                    if (restart)
+                    {
+                        foreach (Process p in running) { try { p.Kill(); } catch { } }
+                        Thread.Sleep(5000);
+                    }
                 }
 
                 if (!File.Exists(_cfg.ClientExe))
