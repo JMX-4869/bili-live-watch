@@ -1,0 +1,13 @@
+# 本机运行产物
+watch.log
+config.ini
+
+# 开发期排查工具
+_dev/
+
+# 系统 / 编辑器
+Thumbs.db
+.DS_Store
+.vs/
+*.user
+*.suo
