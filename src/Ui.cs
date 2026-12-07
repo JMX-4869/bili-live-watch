@@ -327,6 +327,15 @@ namespace BiliLiveWatch
                 new Rectangle(23, 50, Width - 130, 20), Color.FromArgb(235, 255, 255, 255),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
+            try
+            {
+                string ver = "v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(2);
+                TextRenderer.DrawText(e.Graphics, ver, Ui.Small,
+                    new Rectangle(Width - 168, 30, 84, 18), Color.FromArgb(210, 255, 255, 255),
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            catch { }
+
             DrawGlyph(e.Graphics, MinRect, _hoverMin, false);
             DrawGlyph(e.Graphics, CloseRect, _hoverClose, true);
         }

@@ -1,9 +1,9 @@
-using System.Reflection;
+﻿using System.Reflection;
 
 [assembly: AssemblyTitle("B站开播监视器")]
 [assembly: AssemblyDescription("检测到开播自动用哔哩哔哩电脑客户端打开直播间")]
 [assembly: AssemblyProduct("BiliLiveWatch")]
 [assembly: AssemblyCompany("JMX-4869")]
 [assembly: AssemblyCopyright("MIT License")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
