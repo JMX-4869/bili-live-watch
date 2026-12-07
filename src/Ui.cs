@@ -644,20 +644,36 @@ namespace BiliLiveWatch
 
             // ---- 底部
             _btnSave = Button("保存配置", 16, 596, 92, 32, false, this);
-            _btnSave.Click += delegate { SaveFromUi(); Log("配置已保存：" + Config.Path, "OK"); };
+            _btnSave.Click += delegate
+            {
+                SaveFromUi();
+                Log("配置已保存到注册表 HKCU\\" + Config.RegPath, "OK");
+            };
 
-            _btnOpenCfg = Button("打开配置", 114, 596, 96, 32, false, this);
+            _btnOpenCfg = Button("导出配置", 114, 596, 96, 32, false, this);
             _btnOpenCfg.Click += delegate
             {
                 SaveFromUi();
-                try { Process.Start("notepad.exe", "\"" + Config.Path + "\""); } catch { }
+                SaveFileDialog d = new SaveFileDialog();
+                d.Filter = "配置备份|*.ini";
+                d.FileName = "BiliLiveWatch-config.ini";
+                d.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    try { _cfg.ExportIni(d.FileName); Log("配置已导出：" + d.FileName, "OK"); }
+                    catch (Exception ex) { Log("导出失败：" + ex.Message, "ERR"); }
+                }
             };
 
-            _btnAutoRun = Button("开机自启", 216, 596, 96, 32, false, this);
+            _btnAutoRun = Button(LogButtonText(), 216, 596, 96, 32, false, this);
             _btnAutoRun.Click += delegate
             {
-                ApplyAutoStart(true);
-                _loadingUi = true; _chkAutoStart.Checked = true; _loadingUi = false;
+                _cfg.LogToFile = !_cfg.LogToFile;
+                _cfg.Save();
+                _btnAutoRun.Text = LogButtonText();
+                Log(_cfg.LogToFile
+                        ? "已开启运行日志：" + Config.LogPath
+                        : "已关闭运行日志（界面里仍然能看到）", "INFO");
             };
 
             RoundedButton quit = Button("退出", 368, 596, 96, 32, false, this);
@@ -681,6 +697,8 @@ namespace BiliLiveWatch
             TextRenderer.DrawText(e.Graphics, it.Text, e.Font, e.Bounds, c,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
+
+        private string LogButtonText() { return _cfg.LogToFile ? "日志：开" : "日志：关"; }
 
         private void LayoutStatus()
         {
@@ -822,6 +840,8 @@ namespace BiliLiveWatch
 
         // ---------------------------------------------------- 日志 / 提示
 
+        private string _lastFileMessage = "";
+
         private void Log(string message, string level)
         {
             if (InvokeRequired) { try { BeginInvoke(new Action<string, string>(Log), message, level); } catch { } return; }
@@ -831,9 +851,30 @@ namespace BiliLiveWatch
             _lstLog.Items.Add(item);
             while (_lstLog.Items.Count > 300) _lstLog.Items.RemoveAt(0);
             _lstLog.TopIndex = Math.Max(0, _lstLog.Items.Count - 1);
+
+            if (!_cfg.LogToFile) return;
             try
             {
-                File.AppendAllText(System.IO.Path.Combine(Config.AppDir, "watch.log"),
+                // 例行状态（比如每 10 秒一次"未开播"）只在内容变化时记一行，不然一天就 1MB
+                bool routine = (level == "INFO");
+                if (routine && message == _lastFileMessage) return;
+                _lastFileMessage = message;
+
+                string path = Config.LogPath;
+                try
+                {
+                    string dir = System.IO.Path.GetDirectoryName(path);
+                    if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+                    System.IO.FileInfo fi = new System.IO.FileInfo(path);
+                    if (fi.Exists && fi.Length > 512 * 1024)
+                    {
+                        System.IO.File.Copy(path, path + ".1", true);   // 只留一份上一代
+                        System.IO.File.WriteAllText(path, "", new UTF8Encoding(false));
+                    }
+                }
+                catch { }
+
+                File.AppendAllText(path,
                     DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + level + "] " + message + Environment.NewLine,
                     new UTF8Encoding(false));
             }
@@ -1154,7 +1195,8 @@ namespace BiliLiveWatch
             try { Console.OutputEncoding = Encoding.UTF8; } catch { }
             Config cfg = Config.Load();
             Console.WriteLine("BiliLiveWatch self-test");
-            Console.WriteLine("config     : " + Config.Path);
+            Console.WriteLine("config     : HKCU\\" + Config.RegPath + "  (legacy ini: " + File.Exists(Config.Path) + ")");
+            Console.WriteLine("log file   : " + (cfg.LogToFile ? Config.LogPath : "(off)"));
             Console.WriteLine("uid        : " + cfg.Uid);
             Console.WriteLine("interval   : " + cfg.IntervalSeconds + "s");
             Console.WriteLine("client exe : " + cfg.ClientExe + "  exists=" + File.Exists(cfg.ClientExe));

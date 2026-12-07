@@ -26,7 +26,11 @@ namespace BiliLiveWatch
         public bool NotifyOnly = false;
         public bool AutoStart = false;
         public bool AutoMonitor = true;   // 启动后自动开始监视（开机自启进托盘时必需）
+        public bool LogToFile = false;    // 默认不落盘，保持"只有一个 exe"
 
+        public const string RegPath = @"Software\BiliLiveWatch";
+
+        /// <summary>配置文件只用于导出/备份，正常运行不读写它。</summary>
         public static string Path
         {
             get { return System.IO.Path.Combine(AppDir, "config.ini"); }
@@ -37,43 +41,121 @@ namespace BiliLiveWatch
             get { return System.IO.Path.GetDirectoryName(Application.ExecutablePath); }
         }
 
+        public static string LogPath
+        {
+            get
+            {
+                return System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "BiliLiveWatch", "watch.log");
+            }
+        }
+
         public static Config Load()
         {
             Config c = new Config();
+            bool fromRegistry = false;
             try
             {
-                if (File.Exists(Path))
+                using (Microsoft.Win32.RegistryKey k =
+                       Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RegPath))
                 {
-                    foreach (string raw in File.ReadAllLines(Path, Encoding.UTF8))
+                    if (k != null)
                     {
-                        string line = raw.Trim();
-                        if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
-                        int eq = line.IndexOf('=');
-                        if (eq <= 0) continue;
-                        string k = line.Substring(0, eq).Trim().ToLowerInvariant();
-                        string v = line.Substring(eq + 1).Trim();
-                        switch (k)
-                        {
-                            case "uid": { long t; if (long.TryParse(v, out t)) c.Uid = t; break; }
-                            case "interval": { int t; if (int.TryParse(v, out t) && t >= 5) c.IntervalSeconds = t; break; }
-                            case "clientexe": if (v.Length > 0) c.ClientExe = v; break;
-                            case "debugport": { int t; if (int.TryParse(v, out t) && t > 0 && t < 65536) c.DebugPort = t; break; }
-                            case "toast": c.Toast = (v == "1" || v.ToLowerInvariant() == "true"); break;
-                            case "notifyonly": c.NotifyOnly = (v == "1" || v.ToLowerInvariant() == "true"); break;
-                            case "autostart": c.AutoStart = (v == "1" || v.ToLowerInvariant() == "true"); break;
-                            case "automonitor": c.AutoMonitor = (v == "1" || v.ToLowerInvariant() == "true"); break;
-                        }
+                        fromRegistry = true;
+                        object v = k.GetValue("uid");
+                        if (v != null) c.Uid = Convert.ToInt64(v, CultureInfo.InvariantCulture);
+                        v = k.GetValue("interval");
+                        if (v != null) { int t = Convert.ToInt32(v, CultureInfo.InvariantCulture); if (t >= 5) c.IntervalSeconds = t; }
+                        v = k.GetValue("clientExe");
+                        if (v != null && v.ToString().Length > 0) c.ClientExe = v.ToString();
+                        v = k.GetValue("debugPort");
+                        if (v != null) { int t = Convert.ToInt32(v, CultureInfo.InvariantCulture); if (t > 0 && t < 65536) c.DebugPort = t; }
+                        c.Toast = Flag(k, "toast", c.Toast);
+                        c.NotifyOnly = Flag(k, "notifyOnly", c.NotifyOnly);
+                        c.AutoStart = Flag(k, "autoStart", c.AutoStart);
+                        c.AutoMonitor = Flag(k, "autoMonitor", c.AutoMonitor);
+                        c.LogToFile = Flag(k, "logFile", c.LogToFile);
                     }
                 }
             }
             catch { }
+
+            // 老版本留下的 config.ini：读一次并写进注册表，之后就不再依赖它
+            if (!fromRegistry)
+            {
+                c.ImportLegacyIni();
+                c.Save();
+            }
             return c;
+        }
+
+        private static bool Flag(Microsoft.Win32.RegistryKey k, string name, bool def)
+        {
+            object v = k.GetValue(name);
+            if (v == null) return def;
+            string s = v.ToString().ToLowerInvariant();
+            return (s == "1" || s == "true");
+        }
+
+        private void ImportLegacyIni()
+        {
+            try
+            {
+                if (!File.Exists(Path)) return;
+                foreach (string raw in File.ReadAllLines(Path, Encoding.UTF8))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    bool bit = (v == "1" || v.ToLowerInvariant() == "true");
+                    switch (k)
+                    {
+                        case "uid": { long t; if (long.TryParse(v, out t)) Uid = t; break; }
+                        case "interval": { int t; if (int.TryParse(v, out t) && t >= 5) IntervalSeconds = t; break; }
+                        case "clientexe": if (v.Length > 0) ClientExe = v; break;
+                        case "debugport": { int t; if (int.TryParse(v, out t) && t > 0 && t < 65536) DebugPort = t; break; }
+                        case "toast": Toast = bit; break;
+                        case "notifyonly": NotifyOnly = bit; break;
+                        case "autostart": AutoStart = bit; break;
+                        case "automonitor": AutoMonitor = bit; break;
+                        // logfile 不继承：新版本默认不落盘
+                    }
+                }
+            }
+            catch { }
         }
 
         public void Save()
         {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k =
+                       Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RegPath))
+                {
+                    if (k == null) return;
+                    k.SetValue("uid", Uid, Microsoft.Win32.RegistryValueKind.QWord);
+                    k.SetValue("interval", IntervalSeconds, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("clientExe", ClientExe ?? "", Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("debugPort", DebugPort, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("toast", Toast ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("notifyOnly", NotifyOnly ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("autoStart", AutoStart ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("autoMonitor", AutoMonitor ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("logFile", LogToFile ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>把当前配置导出成 ini（备份/换机用），不参与日常读写。</summary>
+        public void ExportIni(string path)
+        {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("# BiliLiveWatch 配置（改完保存即可，程序也会自己写）");
+            sb.AppendLine("# BiliLiveWatch 配置备份");
             sb.AppendLine("uid=" + Uid.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("interval=" + IntervalSeconds.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("clientExe=" + ClientExe);
@@ -82,8 +164,8 @@ namespace BiliLiveWatch
             sb.AppendLine("notifyOnly=" + (NotifyOnly ? "1" : "0"));
             sb.AppendLine("autoStart=" + (AutoStart ? "1" : "0"));
             sb.AppendLine("autoMonitor=" + (AutoMonitor ? "1" : "0"));
-            try { File.WriteAllText(Path, sb.ToString(), new UTF8Encoding(false)); }
-            catch { }
+            sb.AppendLine("logFile=" + (LogToFile ? "1" : "0"));
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }
     }
 

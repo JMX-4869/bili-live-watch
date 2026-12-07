@@ -35,20 +35,31 @@
 
 ---
 
-## 二、配置 `config.ini`
+## 二、配置存在哪
 
-和 EXE 放在一起，界面改动会自动写回；也可以直接编辑：
+**不生成任何文件**，一个 EXE 就够了。设置存在注册表：
 
-```ini
-# BiliLiveWatch 配置
-uid=507316149
-interval=20
-clientExe=D:\bilibili\哔哩哔哩.exe
-debugPort=9333
-toast=1
-notifyOnly=0
-autoStart=0
 ```
+HKEY_CURRENT_USER\Software\BiliLiveWatch
+  uid / interval / clientExe / debugPort
+  toast / notifyOnly / autoStart / autoMonitor / logFile
+```
+
+界面改完自动写回。想备份或换机，点右下角 **导出配置**，存成 `.ini` 留档（
+`config.example.ini` 就是导出格式的示例）。
+
+运行日志**默认不落盘**，只在界面里显示；需要留证时点 **日志：关/开** 切到开，
+写到 `%APPDATA%\BiliLiveWatch\watch.log`（512 KB 自动轮转，只留一份上一代）。
+
+| 键 | 说明 |
+| --- | --- |
+| `uid` | 要监视的主播 UID |
+| `interval` | 查询间隔秒数，最低 5 |
+| `clientExe` | 客户端主程序路径 |
+| `debugPort` | 本地调试端口，默认 9333 |
+| `toast` / `notifyOnly` | 弹提示 / 只提示不打开 |
+| `autoStart` / `autoMonitor` | 开机自启 / 启动后自动开始监视 |
+| `logFile` | 是否写 watch.log（默认 0） |
 
 ---
 
@@ -88,14 +99,17 @@ autoStart=0
 
 ## 四、文件说明
 
+分发只需要 **`BiliLiveWatch.exe`** 一个文件 —— 配置在注册表，日志默认不写盘。
+
 | 路径 | 说明 |
 | --- | --- |
-| `BiliLiveWatch.exe` | 主程序（双击运行） |
-| `config.ini` | 配置 |
-| `watch.log` | 运行日志（自动生成，超过会自己截断） |
+| `BiliLiveWatch.exe` | 主程序（双击运行，96 KB） |
 | `src/Core.cs`、`src/Ui.cs` | 源码（用 Windows 自带 csc 编译，见下） |
 | `app.ico` | 程序图标（16~256 九种尺寸，编译时打进 EXE） |
-| `_dev/` | 开发期排查工具，可整个删掉 |
+| `config.example.ini` | 导出格式示例 |
+| `tools/make_icon.ps1` | 重新生成图标 |
+
+运行时可选的落盘位置（默认关）：`%APPDATA%\BiliLiveWatch\watch.log`。
 
 重新编译（可选，Windows 自带编译器，无需装 SDK）：
 
@@ -105,7 +119,7 @@ autoStart=0
   /r:System.Windows.Forms.dll /r:System.Drawing.dll src\Core.cs src\Ui.cs
 ```
 
-换图标：改 `_dev\make_icon.ps1` 后重跑，再按上面命令带上 `/win32icon:app.ico` 编译。
+换图标：改 `tools\make_icon.ps1` 后重跑，再按上面命令带上 `/win32icon:app.ico` 编译。
 
 命令行自检（不开界面）：
 
