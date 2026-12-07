@@ -30,6 +30,8 @@ namespace BiliLiveWatch
         public bool LogToFile = false;    // 默认不落盘，保持"只有一个 exe"
         /// <summary>客户端已在运行但没开调试端口时：ask / auto / never</summary>
         public string ClientRestart = "ask";
+        /// <summary>每个 UID 的备注（UID -> 备注），空备注不写。</summary>
+        public Dictionary<long, string> Notes = new Dictionary<long, string>();
 
         public const string RegPath = @"Software\BiliLiveWatch";
 
@@ -98,6 +100,8 @@ namespace BiliLiveWatch
                         c.LogToFile = Flag(k, "logFile", c.LogToFile);
                         v = k.GetValue("clientRestart");
                         if (v != null && v.ToString().Length > 0) c.ClientRestart = v.ToString();
+                        v = k.GetValue("notes");
+                        if (v != null) c.ParseNotes(v.ToString());
                     }
                 }
             }
@@ -151,11 +155,52 @@ namespace BiliLiveWatch
                         case "notifyonly": NotifyOnly = bit; break;
                         case "autostart": AutoStart = bit; break;
                         case "automonitor": AutoMonitor = bit; break;
+                        case "notes": ParseNotes(v); break;
                         // logfile 不继承：新版本默认不落盘
                     }
                 }
             }
             catch { }
+        }
+
+        /// <summary>备注格式：每行 "uid=备注"。</summary>
+        public void ParseNotes(string raw)
+        {
+            Notes.Clear();
+            if (string.IsNullOrEmpty(raw)) return;
+            foreach (string line in raw.Split(new char[] { '\n', '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                long u;
+                if (!long.TryParse(line.Substring(0, eq).Trim(), out u)) continue;
+                string note = line.Substring(eq + 1).Trim();
+                if (note.Length > 0) Notes[u] = note;
+            }
+        }
+
+        public string NotesRaw()
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (long u in Uids)
+            {
+                string note;
+                if (Notes.TryGetValue(u, out note) && note.Length > 0)
+                    sb.Append(u.ToString(CultureInfo.InvariantCulture)).Append('=').Append(note).Append('\n');
+            }
+            return sb.ToString().TrimEnd('\n');
+        }
+
+        public string GetNote(long uid)
+        {
+            string note;
+            return Notes.TryGetValue(uid, out note) ? note : "";
+        }
+
+        public void SetNote(long uid, string note)
+        {
+            if (string.IsNullOrEmpty(note)) Notes.Remove(uid);
+            else Notes[uid] = note.Trim();
         }
 
         public void Save()
@@ -178,6 +223,7 @@ namespace BiliLiveWatch
                     k.SetValue("autoMonitor", AutoMonitor ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("logFile", LogToFile ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("clientRestart", ClientRestart ?? "ask", Microsoft.Win32.RegistryValueKind.String);
+                    k.SetValue("notes", NotesRaw(), Microsoft.Win32.RegistryValueKind.String);
                 }
             }
             catch { }
@@ -198,6 +244,7 @@ namespace BiliLiveWatch
             sb.AppendLine("autoMonitor=" + (AutoMonitor ? "1" : "0"));
             sb.AppendLine("logFile=" + (LogToFile ? "1" : "0"));
             sb.AppendLine("clientRestart=" + ClientRestart);
+            sb.AppendLine("notes=" + NotesRaw().Replace("\n", "|"));
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
         }
 

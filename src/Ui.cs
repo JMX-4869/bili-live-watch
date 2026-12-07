@@ -394,16 +394,18 @@ namespace BiliLiveWatch
         public string Title = "";
         public string Uname = "";
         public string Error = "";
+        public string Note = "";
 
         public string Describe()
         {
-            string who = Uname.Length > 0 ? Uname + " · " : "";
+            string head = Note.Length > 0 ? Note + "  ·  " : "";
+            string who = Uname.Length > 0 ? Uname + "  ·  " : "";
             switch (Live)
             {
-                case 1: return who + Uid + "  ·  直播中  ·  " + (Title.Length > 0 ? Title : "房间 " + RoomId);
-                case 0: return who + Uid + "  ·  未开播";
-                case 2: return Uid + "  ·  查询失败";
-                default: return Uid + "  ·  待查询";
+                case 1: return head + Uid + "  ·  " + who + "直播中  ·  " + (Title.Length > 0 ? Title : "房间 " + RoomId);
+                case 0: return head + Uid + "  ·  " + who + "未开播";
+                case 2: return head + Uid + "  ·  查询失败";
+                default: return head + Uid + "  ·  待查询";
             }
         }
     }
@@ -423,7 +425,7 @@ namespace BiliLiveWatch
 
         private readonly Dictionary<long, TargetState> _states = new Dictionary<long, TargetState>();
 
-        private Field _txtUid, _txtClient, _txtInterval;
+        private Field _txtUid, _txtNote, _txtClient, _txtInterval;
         private CheckPill _chkToast, _chkNotifyOnly, _chkAutoStart, _chkAutoMonitor;
         private RoundedButton _btnToggle, _btnTest, _btnCheck, _btnSave, _btnExport, _btnLog, _btnRestart, _btnCopy, _btnClear, _btnDiag, _btnAdd, _btnRemove;
         private Label _lblLast, _lblWho;
@@ -551,7 +553,7 @@ namespace BiliLiveWatch
 
             SectionTitle("监视目标", 16, 12, c1);
             Label hint = new Label();
-            hint.Text = "支持多个 UID";
+            hint.Text = "双击可改备注";
             hint.AutoSize = true;
             hint.Font = Ui.Small;
             hint.ForeColor = Ui.Hint;
@@ -569,18 +571,25 @@ namespace BiliLiveWatch
             _lstTargets.ItemHeight = 22;
             _lstTargets.DrawItem += DrawTargetItem;
             _lstTargets.SelectedIndexChanged += delegate { _btnRemove.Enabled = _lstTargets.SelectedIndex >= 0; };
+            _lstTargets.DoubleClick += delegate { EditNote(); };
             c1.Controls.Add(_lstTargets);
 
-            _txtUid = new Field("输入 UID 或粘贴空间链接，回车添加");
+            _txtUid = new Field("UID 或空间链接");
             _txtUid.Location = new Point(16, 136);
-            _txtUid.Size = new Size(296, 32);
+            _txtUid.Size = new Size(196, 32);
             _txtUid.OnEnterPressed = delegate { AddTarget(); };
             c1.Controls.Add(_txtUid);
 
-            _btnAdd = Button("添加", 318, 136, 56, 32, true, c1);
+            _txtNote = new Field("备注（可选）");
+            _txtNote.Location = new Point(218, 136);
+            _txtNote.Size = new Size(112, 32);
+            _txtNote.OnEnterPressed = delegate { AddTarget(); };
+            c1.Controls.Add(_txtNote);
+
+            _btnAdd = Button("添加", 336, 136, 48, 32, true, c1);
             _btnAdd.Click += delegate { AddTarget(); };
 
-            _btnRemove = Button("删除", 380, 136, 52, 32, false, c1);
+            _btnRemove = Button("删除", 390, 136, 42, 32, false, c1);
             _btnRemove.Enabled = false;
             _btnRemove.Click += delegate { RemoveTarget(); };
 
@@ -859,6 +868,7 @@ namespace BiliLiveWatch
             {
                 TargetState st;
                 if (!_states.TryGetValue(u, out st)) { st = new TargetState { Uid = u }; _states[u] = st; }
+                st.Note = _cfg.GetNote(u);
                 _lstTargets.Items.Add(st);
             }
             _lstTargets.EndUpdate();
@@ -898,9 +908,11 @@ namespace BiliLiveWatch
                 return;
             }
             _cfg.Uids.Add(uid);
+            _cfg.SetNote(uid, _txtNote.Text);
             _cfg.Save();
-            _states[uid] = new TargetState { Uid = uid };
+            _states[uid] = new TargetState { Uid = uid, Note = _cfg.GetNote(uid) };
             _txtUid.Text = "";
+            _txtNote.Text = "";
             RefreshTargets();
             Log("已添加 UID " + uid, "OK");
             if (_timer.Enabled) PollCycle(false);
@@ -912,10 +924,77 @@ namespace BiliLiveWatch
             TargetState st = _lstTargets.Items[_lstTargets.SelectedIndex] as TargetState;
             if (st == null) return;
             _cfg.Uids.Remove(st.Uid);
+            _cfg.SetNote(st.Uid, "");
             _cfg.Save();
             _states.Remove(st.Uid);
             RefreshTargets();
             Log("已移除 UID " + st.Uid, "INFO");
+        }
+
+        private void EditNote()
+        {
+            if (_lstTargets.SelectedIndex < 0) return;
+            TargetState st = _lstTargets.Items[_lstTargets.SelectedIndex] as TargetState;
+            if (st == null) return;
+
+            string note = PromptText("改备注", "给 UID " + st.Uid + " 加个备注（留空即清除）", _cfg.GetNote(st.Uid));
+            if (note == null) return;
+
+            _cfg.SetNote(st.Uid, note);
+            _cfg.Save();
+            st.Note = _cfg.GetNote(st.Uid);
+            RefreshTargets();
+            Log(st.Note.Length > 0 ? "备注已设为「" + st.Note + "」" : "已清除备注", "OK");
+        }
+
+        /// <summary>小输入框对话框；取消返回 null。</summary>
+        private string PromptText(string title, string caption, string value)
+        {
+            Form dlg = new Form();
+            dlg.Text = title;
+            dlg.Font = Ui.Base;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MinimizeBox = false;
+            dlg.MaximizeBox = false;
+            dlg.ShowInTaskbar = false;
+            dlg.ClientSize = new Size(400, 150);
+            dlg.BackColor = Ui.Card;
+
+            Label lb = new Label();
+            lb.Text = caption;
+            lb.AutoSize = true;
+            lb.Location = new Point(18, 18);
+            lb.ForeColor = Ui.Sub;
+            dlg.Controls.Add(lb);
+
+            TextBox box = new TextBox();
+            box.Font = new Font("Microsoft YaHei UI", 10F);
+            box.Location = new Point(18, 48);
+            box.Size = new Size(364, 28);
+            box.Text = value;
+            box.SelectAll();
+            dlg.Controls.Add(box);
+
+            Button ok = new Button();
+            ok.Text = "确定";
+            ok.DialogResult = DialogResult.OK;
+            ok.Location = new Point(196, 96);
+            ok.Size = new Size(88, 32);
+            dlg.Controls.Add(ok);
+
+            Button cancel = new Button();
+            cancel.Text = "取消";
+            cancel.DialogResult = DialogResult.Cancel;
+            cancel.Location = new Point(294, 96);
+            cancel.Size = new Size(88, 32);
+            dlg.Controls.Add(cancel);
+
+            dlg.AcceptButton = ok;
+            dlg.CancelButton = cancel;
+
+            if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+            return box.Text.Trim();
         }
 
         private void CycleRestartPolicy()
