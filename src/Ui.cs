@@ -639,7 +639,7 @@ namespace BiliLiveWatch
             _txtInterval = new Field("");
             _txtInterval.Location = new Point(86, 14);
             _txtInterval.Size = new Size(72, 32);
-            _txtInterval.Box.TextChanged += delegate { if (_loadingUi) return; ApplyIntervalFromUi(); };
+
             c2.Controls.Add(_txtInterval);
             Caption("秒", 164, 18, c2);
 
@@ -1159,8 +1159,11 @@ namespace BiliLiveWatch
 
         private void SaveFromUi()
         {
-            int iv;
-            if (int.TryParse(_txtInterval.Text.Trim(), out iv) && iv >= 5) _cfg.IntervalSeconds = iv;
+            int oldInterval = _cfg.IntervalSeconds;
+            int iv = 0;
+            bool intervalValid = int.TryParse(_txtInterval.Text.Trim(), out iv) && iv >= 5 && iv <= 3600;
+            if (intervalValid) _cfg.IntervalSeconds = iv;
+
             if (_txtClient.Text.Trim().Length > 0) _cfg.ClientExe = _txtClient.Text.Trim().Trim('"');
             _cfg.Toast = _chkToast.Checked;
             _cfg.NotifyOnly = _chkNotifyOnly.Checked;
@@ -1169,6 +1172,24 @@ namespace BiliLiveWatch
             _cfg.Save();
             _mon = new Monitor(_cfg, Log);
             _mon.AskRestart = AskRestartPolicy;
+
+            if (!intervalValid)
+            {
+                _loadingUi = true;
+                _txtInterval.Text = _cfg.IntervalSeconds.ToString(CultureInfo.InvariantCulture);
+                _loadingUi = false;
+                Log("间隔要在 5~3600 秒之间，已恢复为 " + _cfg.IntervalSeconds + " 秒", "WARN");
+                return;
+            }
+            if (iv != oldInterval)
+            {
+                if (_timer.Enabled)
+                {
+                    _failStreak = 0;
+                    _nextPollAt = DateTime.Now.AddSeconds(iv);
+                }
+                Log("查询间隔已设为 " + iv + " 秒（已保存）", "OK");
+            }
         }
 
         private void ApplyAutoStart(bool on)
@@ -1533,33 +1554,10 @@ namespace BiliLiveWatch
             PollCycle(false);
         }
 
-        /// <summary>输入框里的间隔是权威值：改了就立刻生效，不用点保存。</summary>
-        private int CurrentInterval()
-        {
-            int v;
-            if (int.TryParse(_txtInterval.Text.Trim(), out v) && v >= 5 && v <= 3600) return v;
-            return Math.Max(5, _cfg.IntervalSeconds);
-        }
-
-        private void ApplyIntervalFromUi()
-        {
-            int v;
-            if (!int.TryParse(_txtInterval.Text.Trim(), out v) || v < 5 || v > 3600) return;
-            if (v == _cfg.IntervalSeconds) return;
-
-            _cfg.IntervalSeconds = v;
-            _cfg.Save();
-            if (_timer.Enabled)
-            {
-                _failStreak = 0;
-                _nextPollAt = DateTime.Now;      // 立刻按新间隔重排
-                Log("查询间隔已改为 " + v + " 秒", "OK");
-            }
-        }
-
+        /// <summary>按已保存的间隔排下一次；间隔只在点「保存」时更新。</summary>
         private void ScheduleNext()
         {
-            int baseSec = CurrentInterval();
+            int baseSec = Math.Max(5, _cfg.IntervalSeconds);
             double factor = Math.Pow(2, Math.Min(_failStreak, 4));
             int delay = (int)Math.Min(baseSec * factor, 300);
             Random r = new Random(Environment.TickCount);
