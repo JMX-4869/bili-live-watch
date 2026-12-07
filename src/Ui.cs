@@ -467,7 +467,7 @@ namespace BiliLiveWatch
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(480, 724);
+            ClientSize = new Size(480, 764);
             BackColor = Ui.Bg;
             DoubleBuffered = true;
 
@@ -632,7 +632,7 @@ namespace BiliLiveWatch
             // ---------- 卡片二：设置
             Card c2 = new Card();
             c2.Location = new Point(16, 340);
-            c2.Size = new Size(448, 92);
+            c2.Size = new Size(448, 132);
             Controls.Add(c2);
 
             Caption("间隔", 16, 18, c2);
@@ -648,7 +648,7 @@ namespace BiliLiveWatch
             _btnRestart.Click += delegate { CycleRestartPolicy(); };
             c2.Controls.Add(_btnRestart);
 
-            _btnShortcut = Button("快捷方式", 340, 14, 92, 32, false, c2);
+            _btnShortcut = Button("一键：让客户端以后都带调试端口启动（免重启）", 16, 88, 416, 32, true, c2);
             _btnShortcut.Font = Ui.Small;
             _btnShortcut.Click += delegate { CreateClientShortcut(); };
             c2.Controls.Add(_btnShortcut);
@@ -678,7 +678,7 @@ namespace BiliLiveWatch
 
             // ---------- 卡片三：操作
             Card c3 = new Card();
-            c3.Location = new Point(16, 444);
+            c3.Location = new Point(16, 484);
             c3.Size = new Size(448, 58);
             Controls.Add(c3);
 
@@ -704,19 +704,19 @@ namespace BiliLiveWatch
 
             // ---------- 状态行
             _pill = new StatusPill();
-            _pill.Location = new Point(16, 512);
+            _pill.Location = new Point(16, 552);
             _pill.Set(LiveState.Idle, "未运行");
             Controls.Add(_pill);
 
             _lblWho = new Label();
-            _lblWho.Location = new Point(150, 516);
+            _lblWho.Location = new Point(150, 556);
             _lblWho.AutoSize = true;
             _lblWho.Font = Ui.Base;
             _lblWho.ForeColor = Ui.Text;
             Controls.Add(_lblWho);
 
             _lblLast = new Label();
-            _lblLast.Location = new Point(340, 517);
+            _lblLast.Location = new Point(340, 557);
             _lblLast.AutoSize = true;
             _lblLast.Font = Ui.Small;
             _lblLast.ForeColor = Ui.Hint;
@@ -724,7 +724,7 @@ namespace BiliLiveWatch
 
             // ---------- 卡片四：日志
             Card c4 = new Card();
-            c4.Location = new Point(16, 548);
+            c4.Location = new Point(16, 588);
             c4.Size = new Size(448, 126);
             Controls.Add(c4);
             _cardLog = c4;
@@ -763,20 +763,20 @@ namespace BiliLiveWatch
             c4.Controls.Add(_lstLog);
 
             // ---------- 底部
-            _btnSave = Button("保存", 16, 684, 84, 32, false, this);
+            _btnSave = Button("保存", 16, 724, 84, 32, false, this);
             _btnSave.Click += delegate
             {
                 SaveFromUi();
                 Log("配置已保存到注册表 HKCU\\" + Config.RegPath, "OK");
             };
 
-            _btnImport = Button("导入", 106, 684, 84, 32, false, this);
+            _btnImport = Button("导入", 106, 724, 84, 32, false, this);
             _btnImport.Click += delegate { ImportConfig(); };
 
-            _btnExport = Button("导出", 196, 684, 84, 32, false, this);
+            _btnExport = Button("导出", 196, 724, 84, 32, false, this);
             _btnExport.Click += delegate { ExportConfig(); };
 
-            _btnLog = Button(LogButtonText(), 286, 684, 88, 32, false, this);
+            _btnLog = Button(LogButtonText(), 286, 724, 88, 32, false, this);
             _btnLog.Click += delegate
             {
                 _cfg.LogToFile = !_cfg.LogToFile;
@@ -785,7 +785,7 @@ namespace BiliLiveWatch
                 Log(_cfg.LogToFile ? "已开启运行日志：" + Config.LogPath : "已关闭运行日志（界面里仍能看到）", "INFO");
             };
 
-            RoundedButton quit = Button("退出", 380, 684, 84, 32, false, this);
+            RoundedButton quit = Button("退出", 380, 724, 84, 32, false, this);
             quit.HoverColor = Color.FromArgb(255, 237, 236);
             quit.TextColor = Ui.Err;
             quit.BorderColor = Color.FromArgb(255, 224, 221);
@@ -836,8 +836,8 @@ namespace BiliLiveWatch
         {
             _lblWho.Left = 16 + _pill.Width + 12;
             _lblLast.Left = Math.Max(_lblWho.Left + _lblWho.Width + 8, 464 - _lblLast.Width);
-            _lblWho.Top = 516;
-            _lblLast.Top = 517;
+            _lblWho.Top = 556;
+            _lblLast.Top = 557;
         }
 
         private void BuildTray()
@@ -1345,18 +1345,64 @@ namespace BiliLiveWatch
             try
             {
                 string link = Shortcut.Create(_cfg.ClientExe, _cfg.DebugPort);
-                Log("已生成快捷方式：" + link, "OK");
-                MessageBox.Show(this,
-                    "已生成：\n" + link + "\n\n以后用这个图标启动客户端，" +
-                    "它就会带上调试端口，本工具开直播间时不会再要求重启客户端。\n\n" +
-                    "注意：要在客户端没运行时用它启动才生效。",
-                    "快捷方式已生成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Log("已生成客户端快捷方式：" + link, "OK");
+
+                bool already = _mon.DebugPortAlive();
+                if (already)
+                {
+                    MessageBox.Show(this,
+                        "已生成：\n" + link + "\n\n当前客户端已经带着调试端口的，直接就能用。\n" +
+                        "以后用这个图标启动客户端就不会再要求重启。",
+                        "已生成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                DialogResult r = MessageBox.Show(this,
+                    "已生成：\n" + link + "\n\n以后用这个图标启动客户端，它会自带调试端口，" +
+                    "开直播间时就不再需要重启客户端了。\n\n" +
+                    "现在就重启一次客户端让它立即生效吗？（会关掉当前客户端窗口，登录和历史不丢）",
+                    "快捷方式已生成", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+
+                if (r == DialogResult.Yes) RestartClientViaShortcut(link);
             }
             catch (Exception ex)
             {
                 Log("生成快捷方式失败：" + ex.Message, "ERR");
                 MessageBox.Show(this, "生成失败：" + ex.Message, "失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        /// <summary>关掉客户端，改用快捷方式（带调试端口）重新启动。</summary>
+        private void RestartClientViaShortcut(string link)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Process[] running = Monitor.ClientProcesses(_cfg.ClientExe);
+                    Log("正在关闭客户端（" + running.Length + " 个进程）…", "INFO");
+                    foreach (Process p in running) { try { p.Kill(); } catch { } }
+                    Thread.Sleep(5000);
+
+                    Process.Start(link);
+                    Log("已用快捷方式启动客户端，等待调试端口…", "INFO");
+                    DateTime deadline = DateTime.Now.AddSeconds(90);
+                    while (DateTime.Now < deadline)
+                    {
+                        if (_mon.DebugPortAlive())
+                        {
+                            Log("客户端已带调试端口启动（" + _cfg.DebugPort + "），以后不用再重启了", "OK");
+                            return;
+                        }
+                        Thread.Sleep(1500);
+                    }
+                    Log("客户端启动了，但调试端口没响应，点「诊断」看看", "WARN");
+                }
+                catch (Exception ex)
+                {
+                    Log("重启客户端失败：" + ex.Message, "ERR");
+                }
+            });
         }
 
         /// <summary>日志区双击展开 / 收起。</summary>
