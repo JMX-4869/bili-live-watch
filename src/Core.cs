@@ -541,7 +541,9 @@ namespace BiliLiveWatch
 
         private string FindMainTargetUrl()
         {
-            string list = Util.HttpGet("http://127.0.0.1:" + _cfg.DebugPort + "/json/list", 4000);
+            string list = null;
+            try { list = Util.HttpGet("http://127.0.0.1:" + _cfg.DebugPort + "/json/list", 4000); }
+            catch { return null; }          // 端口没响应/超时：当作没找到，不要抛出去把程序带崩
             if (list == null) return null;
             string best = null;
             int idx = 0;
@@ -786,6 +788,19 @@ namespace BiliLiveWatch
 
         /// <summary>打开直播间（客户端内部接口），返回是否成功。</summary>
         public bool OpenRoom(long roomId)
+        {
+            try
+            {
+                return OpenRoomCore(roomId);
+            }
+            catch (Exception ex)
+            {
+                _log("打开直播间时出错：" + ex.Message, "ERR");
+                return false;
+            }
+        }
+
+        private bool OpenRoomCore(long roomId)
         {
             if (!EnsureClientReady()) return false;
 

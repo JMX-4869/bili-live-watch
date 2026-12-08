@@ -1,4 +1,4 @@
-// BiliLiveWatch - 界面程序（WinForms，自绘控件 / 无边框圆角窗口 / 多 UID）
+﻿// BiliLiveWatch - 界面程序（WinForms，自绘控件 / 无边框圆角窗口 / 多 UID）
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1703,6 +1703,10 @@ namespace BiliLiveWatch
 
                 if (toOpen.Count > 0) OpenRooms(toOpen);
             }
+            catch (Exception ex)
+            {
+                Log("处理查询结果出错：" + ex.Message, "ERR");
+            }
             finally
             {
                 _busy = false;
@@ -1723,27 +1727,34 @@ namespace BiliLiveWatch
             {
                 foreach (KeyValuePair<long, LiveInfo> kv in rooms)
                 {
-                    LiveInfo info = kv.Value;
-                    Toast("B站开播提醒", info.Title + "\n直播间：" + info.RoomId);
-                    bool ok = _mon.OpenRoom(info.RoomId);
-                    string url = "https://live.bilibili.com/" + info.RoomId;
+                    try
+                    {
+                        LiveInfo info = kv.Value;
+                        Toast("B站开播提醒", info.Title + "\n直播间：" + info.RoomId);
+                        bool ok = _mon.OpenRoom(info.RoomId);
+                        string url = "https://live.bilibili.com/" + info.RoomId;
 
-                    if (ok)
-                    {
-                        TargetState st;
-                        if (_states.TryGetValue(kv.Key, out st)) st.OpenDone = true;
-                        Log("已打开直播间：" + info.RoomId, "OK");
+                        if (ok)
+                        {
+                            TargetState st;
+                            if (_states.TryGetValue(kv.Key, out st)) st.OpenDone = true;
+                            Log("已打开直播间：" + info.RoomId, "OK");
+                        }
+                        else if (_mon.WantsBrowser)
+                        {
+                            try { Process.Start(url); Log("已改用浏览器打开：" + url, "WARN"); }
+                            catch (Exception ex) { Log("打开浏览器失败：" + ex.Message, "ERR"); }
+                        }
+                        else
+                        {
+                            try { Clipboard.SetText(url); } catch { }
+                            Log("打开失败，链接已复制到剪贴板：" + url, "ERR");
+                            Toast("没能打开直播间", "链接已复制，可以粘到浏览器\n" + url);
+                        }
                     }
-                    else if (_mon.WantsBrowser)
+                    catch (Exception ex)
                     {
-                        try { Process.Start(url); Log("已改用浏览器打开：" + url, "WARN"); }
-                        catch (Exception ex) { Log("打开浏览器失败：" + ex.Message, "ERR"); }
-                    }
-                    else
-                    {
-                        try { Clipboard.SetText(url); } catch { }
-                        Log("打开失败，链接已复制到剪贴板：" + url, "ERR");
-                        Toast("没能打开直播间", "链接已复制，可以粘到浏览器\n" + url);
+                        Log("打开直播间时出现异常：" + ex.Message, "ERR");
                     }
                     Thread.Sleep(1200);
                 }
@@ -1868,13 +1879,22 @@ namespace BiliLiveWatch
             long firstUid = _cfg.Uids[0];
             ThreadPool.QueueUserWorkItem(delegate
             {
-                LiveInfo info = _mon.Query(firstUid);
-                long room = (info.Ok && info.RoomId > 0) ? info.RoomId : 1;
-                bool ok = _mon.OpenRoom(room);
-                bool browser = _mon.WantsBrowser;
-                if (!ok && browser)
+                bool ok = false, browser = false;
+                long room = 1;
+                try
                 {
-                    try { Process.Start("https://live.bilibili.com/" + room); } catch { }
+                    LiveInfo info = _mon.Query(firstUid);
+                    room = (info.Ok && info.RoomId > 0) ? info.RoomId : 1;
+                    ok = _mon.OpenRoom(room);
+                    browser = _mon.WantsBrowser;
+                    if (!ok && browser)
+                    {
+                        try { Process.Start("https://live.bilibili.com/" + room); } catch { }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("测试线程异常：" + ex.Message, "ERR");
                 }
                 try
                 {
