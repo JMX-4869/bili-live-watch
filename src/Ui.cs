@@ -1,4 +1,4 @@
-﻿// BiliLiveWatch - 界面程序（WinForms，自绘控件 / 无边框圆角窗口 / 多 UID）
+// BiliLiveWatch - 界面程序（WinForms，自绘控件 / 无边框圆角窗口 / 多 UID）
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -411,11 +411,16 @@ namespace BiliLiveWatch
             string who = Uname.Length > 0 ? Uname + "  ·  " : "";
             switch (Live)
             {
-                case 1: return head + Uid + "  ·  " + who + "直播中  ·  " + (Title.Length > 0 ? Title : "房间 " + RoomId);
+                case 1: return head + Uid + "  ·  " + who + "直播中" + (Title.Length > 0 ? "  ·  " + Title : "");
                 case 0: return head + Uid + "  ·  " + who + "未开播";
                 case 2: return head + Uid + "  ·  查询失败";
                 default: return head + Uid + "  ·  待查询";
             }
+        }
+
+        public string RoomLabel()
+        {
+            return RoomId > 0 ? "房间 " + RoomId : "";
         }
     }
 
@@ -590,6 +595,7 @@ namespace BiliLiveWatch
 
             ContextMenuStrip listMenu = new ContextMenuStrip();
             listMenu.Items.Add("改备注", null, delegate { EditNote(); });
+            listMenu.Items.Add("复制直播间链接", null, delegate { CopySelectedRoomLink(); });
             listMenu.Items.Add("删除", null, delegate { RemoveTarget(); });
             listMenu.Items.Add(new ToolStripSeparator());
             listMenu.Items.Add("撤销删除", null, delegate { UndoRemove(); });
@@ -694,14 +700,7 @@ namespace BiliLiveWatch
 
             _btnCopy = Button("复制链接", 338, 11, 96, 36, false, c3);
             _btnCopy.Enabled = false;
-            _btnCopy.Click += delegate
-            {
-                if (_lastRoomText.Length > 0)
-                {
-                    try { Clipboard.SetText(_lastRoomText); Log("已复制：" + _lastRoomText, "OK"); }
-                    catch { }
-                }
-            };
+            _btnCopy.Click += delegate { CopySelectedRoomLink(); };
 
             // ---------- 状态行
             _pill = new StatusPill();
@@ -811,7 +810,17 @@ namespace BiliLiveWatch
             using (SolidBrush b = new SolidBrush(st.Live == 1 ? Ui.Pink : st.Live == 2 ? Ui.Err : Color.FromArgb(200, 206, 218)))
                 e.Graphics.FillEllipse(b, dot);
 
-            Rectangle tr = new Rectangle(e.Bounds.X + 16, e.Bounds.Y, e.Bounds.Width - 20, e.Bounds.Height);
+            // 房间号固定贴右边，永远完整；左边内容再长也只截左边的
+            string room = st.RoomLabel();
+            int roomW = room.Length > 0 ? TextRenderer.MeasureText(room, Ui.Small).Width + 8 : 0;
+            if (roomW > 0)
+            {
+                Rectangle rr = new Rectangle(e.Bounds.Right - roomW, e.Bounds.Y, roomW, e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics, room, Ui.Small, rr, Color.FromArgb(150, 158, 172),
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+
+            Rectangle tr = new Rectangle(e.Bounds.X + 16, e.Bounds.Y, e.Bounds.Width - 20 - roomW, e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, st.Describe(), Ui.List, tr, c,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
@@ -1033,8 +1042,29 @@ namespace BiliLiveWatch
             RefreshTargets();
         }
 
-        private void EditNote()
+        /// <summary>复制当前选中目标的直播间链接；没选中就复制最近一次已知的。</summary>
+        private void CopySelectedRoomLink()
         {
+            TargetState st = null;
+            if (_lstTargets.SelectedIndex >= 0)
+                st = _lstTargets.Items[_lstTargets.SelectedIndex] as TargetState;
+            if (st == null && _cfg.Uids.Count == 1)
+                _states.TryGetValue(_cfg.Uids[0], out st);
+
+            string url = null;
+            if (st != null && st.RoomId > 0) url = "https://live.bilibili.com/" + st.RoomId;
+            else if (_lastRoomText.Length > 0) url = _lastRoomText;
+
+            if (url == null)
+            {
+                Log("还不知道房间号：先点「查一次」", "WARN");
+                return;
+            }
+            try { Clipboard.SetText(url); Log("已复制：" + url, "OK"); }
+            catch (Exception ex) { Log("复制失败：" + ex.Message, "ERR"); }
+        }
+
+        private void EditNote()        {
             if (_lstTargets.SelectedIndex < 0) return;
             TargetState st = _lstTargets.Items[_lstTargets.SelectedIndex] as TargetState;
             if (st == null) return;
